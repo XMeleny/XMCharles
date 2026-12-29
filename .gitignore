@@ -9,3 +9,4 @@ xmcharles-data/
 *.crt
 *.key
 sysproxy_backup.json
+android_proxies.json

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"syscall"
 
+	"xmcharles/internal/android"
 	"xmcharles/internal/cert"
 	"xmcharles/internal/proxy"
 	"xmcharles/internal/store"
@@ -36,6 +37,7 @@ func main() {
 
 	flowStore := store.New(*maxFlows)
 	sysProxyMgr := sysproxy.NewManager(certMgr.DataDir())
+	androidMgr := android.NewManager(certMgr)
 
 	// Parse UI port ahead of time if specified, updated once web server binds.
 	proxySrv := proxy.NewServer(*proxyAddr, 8889, certMgr, flowStore)
@@ -54,7 +56,7 @@ func main() {
 		quitOnce.Do(func() { close(quitCh) })
 	}
 
-	webSrv := web.NewServer(*uiAddr, proxySrv, flowStore, certMgr, sysProxyMgr, triggerQuit)
+	webSrv := web.NewServer(*uiAddr, proxySrv, flowStore, certMgr, sysProxyMgr, androidMgr, triggerQuit)
 	if err := webSrv.Start(); err != nil {
 		_ = proxySrv.Close()
 		log.Fatalf("Failed to start Web UI server on %s: %v", *uiAddr, err)
@@ -74,7 +76,7 @@ func main() {
 	fmt.Printf("  Proxy Listen : %s\n", proxySrv.Addr())
 	fmt.Printf("  Web Console  : %s\n", uiURL)
 	fmt.Printf("  Root CA Cert : %s\n", certMgr.CertPath())
-	fmt.Println("  Press Ctrl+C to stop (Windows system proxy will be restored automatically).")
+	fmt.Println("  Press Ctrl+C to stop (Windows & Android proxies will be restored automatically).")
 	fmt.Println("====================================================")
 
 	if !*noBrowser {
@@ -94,6 +96,7 @@ func main() {
 	if err := sysProxyMgr.RestoreIfActive(); err != nil {
 		log.Printf("Warning: failed to restore Windows system proxy: %v", err)
 	}
+	androidMgr.CleanupAllProxies(proxySrv.Port())
 	_ = webSrv.Close()
 	_ = proxySrv.Close()
 	fmt.Println("XMCharles stopped cleanly.")

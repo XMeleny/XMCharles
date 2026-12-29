@@ -1489,7 +1489,7 @@
     };
 
     els.btnQuit.onclick = async () => {
-      if (!confirm('确定要退出 XMCharles 吗？退出时会自动恢复 Windows 系统代理设置。')) return;
+      if (!confirm('确定要退出 XMCharles 吗？退出时会自动恢复 Windows 系统代理并移除 Android 设备代理。')) return;
       try {
         await api('/api/quit', { method: 'POST' });
         showToast('正在安全退出...');

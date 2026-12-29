@@ -98,3 +98,41 @@ func TestAndroidCertHash(t *testing.T) {
 		}
 	}
 }
+
+func TestIsLocalProxyTarget(t *testing.T) {
+	localIPs := []string{"10.40.112.46", "192.168.1.5"}
+	if !isLocalProxyTarget("127.0.0.1:8888", 8888, localIPs) {
+		t.Error("expected 127.0.0.1:8888 to match")
+	}
+	if !isLocalProxyTarget("10.0.2.2:8888", 8888, localIPs) {
+		t.Error("expected 10.0.2.2:8888 to match")
+	}
+	if !isLocalProxyTarget("10.40.112.46:8888", 8888, localIPs) {
+		t.Error("expected LAN IP:8888 to match")
+	}
+	if isLocalProxyTarget("10.40.112.46:9999", 8888, localIPs) {
+		t.Error("different port should not match")
+	}
+	if isLocalProxyTarget("8.8.8.8:8888", 8888, localIPs) {
+		t.Error("foreign IP should not match")
+	}
+}
+
+func TestManagedProxyPersistence(t *testing.T) {
+	cm, err := cert.NewManager(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	m1 := NewManager(cm)
+	m1.trackManagedProxy("DEV123", "192.168.1.99:7890", 7890)
+
+	m2 := NewManager(cm)
+	rec, ok := m2.untrackManagedProxy("DEV123")
+	if !ok || rec.ProxyAddr != "192.168.1.99:7890" || rec.ReversePort != 7890 {
+		t.Fatalf("expected persisted proxy record, got ok=%v rec=%+v", ok, rec)
+	}
+	m3 := NewManager(cm)
+	if _, ok := m3.untrackManagedProxy("DEV123"); ok {
+		t.Fatalf("expected record to be removed after untrack")
+	}
+}

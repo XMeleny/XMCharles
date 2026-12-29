@@ -46,15 +46,19 @@ func NewServer(
 	st *store.Store,
 	certMgr *cert.Manager,
 	sysProxyMgr *sysproxy.Manager,
+	androidMgr *android.Manager,
 	onQuit func(),
 ) *Server {
+	if androidMgr == nil {
+		androidMgr = android.NewManager(certMgr)
+	}
 	return &Server{
 		addr:        addr,
 		proxySrv:    proxySrv,
 		store:       st,
 		certMgr:     certMgr,
 		sysProxyMgr: sysProxyMgr,
-		androidMgr:  android.NewManager(certMgr),
+		androidMgr:  androidMgr,
 		onQuit:      onQuit,
 	}
 }

@@ -3,8 +3,10 @@ package android
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -12,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"xmcharles/internal/cert"
@@ -53,13 +56,70 @@ type ActionResult struct {
 	Device  *Device `json:"device,omitempty"`
 }
 
+type managedProxyRecord struct {
+	ProxyAddr   string `json:"proxyAddr"`
+	ReversePort int    `json:"reversePort,omitempty"`
+}
+
 // Manager interacts with USB/Wi-Fi connected Android devices via the official adb CLI.
 type Manager struct {
-	certMgr *cert.Manager
+	certMgr   *cert.Manager
+	statePath string
+
+	mu             sync.Mutex
+	managedProxies map[string]managedProxyRecord // serial -> record
 }
 
 func NewManager(certMgr *cert.Manager) *Manager {
-	return &Manager{certMgr: certMgr}
+	m := &Manager{
+		certMgr:        certMgr,
+		statePath:      filepath.Join(certMgr.DataDir(), "android_proxies.json"),
+		managedProxies: make(map[string]managedProxyRecord),
+	}
+	m.loadManagedProxies()
+	return m
+}
+
+func (m *Manager) loadManagedProxies() {
+	b, err := os.ReadFile(m.statePath)
+	if err != nil {
+		return
+	}
+	var saved map[string]managedProxyRecord
+	if json.Unmarshal(b, &saved) == nil && saved != nil {
+		m.managedProxies = saved
+	}
+}
+
+func (m *Manager) saveManagedProxiesLocked() {
+	if len(m.managedProxies) == 0 {
+		_ = os.Remove(m.statePath)
+		return
+	}
+	if b, err := json.MarshalIndent(m.managedProxies, "", "  "); err == nil {
+		_ = os.WriteFile(m.statePath, b, 0o600)
+	}
+}
+
+func (m *Manager) trackManagedProxy(serial, proxyAddr string, reversePort int) {
+	m.mu.Lock()
+	m.managedProxies[serial] = managedProxyRecord{
+		ProxyAddr:   proxyAddr,
+		ReversePort: reversePort,
+	}
+	m.saveManagedProxiesLocked()
+	m.mu.Unlock()
+}
+
+func (m *Manager) untrackManagedProxy(serial string) (managedProxyRecord, bool) {
+	m.mu.Lock()
+	rec, ok := m.managedProxies[serial]
+	if ok {
+		delete(m.managedProxies, serial)
+		m.saveManagedProxiesLocked()
+	}
+	m.mu.Unlock()
+	return rec, ok
 }
 
 // FindADB locates adb on PATH or common Windows/macOS/Linux Android SDK directories.
@@ -232,6 +292,9 @@ func (m *Manager) SetProxy(serial string, enabled bool, proxyAddr string, useUSB
 		if localProxyPort > 0 {
 			_, _ = runADB(adbPath, 5*time.Second, "-s", serial, "reverse", "--remove", fmt.Sprintf("tcp:%d", localProxyPort))
 		}
+		if rec, ok := m.untrackManagedProxy(serial); ok && rec.ReversePort > 0 && rec.ReversePort != localProxyPort {
+			_, _ = runADB(adbPath, 5*time.Second, "-s", serial, "reverse", "--remove", fmt.Sprintf("tcp:%d", rec.ReversePort))
+		}
 		dev, _ := m.GetDevice(serial)
 		return ActionResult{
 			OK:      true,
@@ -246,6 +309,7 @@ func (m *Manager) SetProxy(serial string, enabled bool, proxyAddr string, useUSB
 	}
 
 	var details []string
+	reversePort := 0
 	hostOnly, _, _ := net.SplitHostPort(normalized)
 	if (useUSBReverse || hostOnly == "127.0.0.1" || strings.EqualFold(hostOnly, "localhost")) && localProxyPort > 0 {
 		revOut, revErr := runADB(adbPath, defaultCommandTimeout, "-s", serial, "reverse", fmt.Sprintf("tcp:%d", port), fmt.Sprintf("tcp:%d", localProxyPort))
@@ -253,6 +317,7 @@ func (m *Manager) SetProxy(serial string, enabled bool, proxyAddr string, useUSB
 			msg := fmt.Sprintf("配置 USB 端口转发 (adb reverse) 失败: %v (%s)", revErr, strings.TrimSpace(revOut))
 			return ActionResult{OK: false, Message: msg, Details: revOut}, errors.New(msg)
 		}
+		reversePort = port
 		details = append(details, fmt.Sprintf("已建立 USB 反向转发: 设备 tcp:%d -> 本机 tcp:%d", port, localProxyPort))
 	}
 
@@ -261,6 +326,7 @@ func (m *Manager) SetProxy(serial string, enabled bool, proxyAddr string, useUSB
 		msg := fmt.Sprintf("设置 Android 代理失败: %v (%s)", err, strings.TrimSpace(out))
 		return ActionResult{OK: false, Message: msg, Details: out}, errors.New(msg)
 	}
+	m.trackManagedProxy(serial, normalized, reversePort)
 	details = append(details, fmt.Sprintf("已写入 settings global http_proxy = %s", normalized))
 
 	dev, _ := m.GetDevice(serial)
@@ -270,6 +336,117 @@ func (m *Manager) SetProxy(serial string, enabled bool, proxyAddr string, useUSB
 		Details: strings.Join(details, "\n"),
 		Device:  dev,
 	}, nil
+}
+
+// CleanupAllProxies clears global http_proxy and adb reverse rules on:
+// 1) any Android device whose proxy was enabled via XMCharles (tracked across sessions), and
+// 2) any currently connected Android device whose http_proxy points to this XMCharles instance.
+func (m *Manager) CleanupAllProxies(localProxyPort int) {
+	adbPath, err := FindADB()
+	if err != nil {
+		return
+	}
+
+	targets := make(map[string]int) // serial -> extra reversePort to remove
+
+	m.mu.Lock()
+	for serial, rec := range m.managedProxies {
+		targets[serial] = rec.ReversePort
+	}
+	m.mu.Unlock()
+
+	// Also inspect currently attached online devices pointing to our local proxy port.
+	st := m.Status()
+	localIPs := discoverLocalIPv4s()
+	for _, dev := range st.Devices {
+		if dev.State != "device" || !dev.ProxyEnabled {
+			continue
+		}
+		if isLocalProxyTarget(dev.CurrentProxy, localProxyPort, localIPs) {
+			if _, exists := targets[dev.Serial]; !exists {
+				_, p, err := validateProxyAddr(dev.CurrentProxy)
+				if err == nil {
+					targets[dev.Serial] = p
+				} else {
+					targets[dev.Serial] = localProxyPort
+				}
+			}
+		}
+	}
+
+	if len(targets) == 0 {
+		return
+	}
+
+	clearCmd := "settings put global http_proxy :0; " +
+		"settings delete global http_proxy; " +
+		"settings delete global global_http_proxy_host; " +
+		"settings delete global global_http_proxy_port; " +
+		"settings delete global global_http_proxy_exclusion_list"
+
+	for serial, revPort := range targets {
+		if _, err := runADB(adbPath, 6*time.Second, "-s", serial, "shell", clearCmd); err != nil {
+			log.Printf("Warning: failed to clear Android proxy on %s: %v", serial, err)
+			continue
+		}
+		if localProxyPort > 0 {
+			_, _ = runADB(adbPath, 4*time.Second, "-s", serial, "reverse", "--remove", fmt.Sprintf("tcp:%d", localProxyPort))
+		}
+		if revPort > 0 && revPort != localProxyPort {
+			_, _ = runADB(adbPath, 4*time.Second, "-s", serial, "reverse", "--remove", fmt.Sprintf("tcp:%d", revPort))
+		}
+		m.untrackManagedProxy(serial)
+		log.Printf("Cleared Android device proxy on %s", serial)
+	}
+}
+
+func isLocalProxyTarget(proxyAddr string, localPort int, localIPs []string) bool {
+	if localPort <= 0 {
+		return false
+	}
+	host, portStr, err := net.SplitHostPort(strings.TrimSpace(proxyAddr))
+	if err != nil {
+		return false
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port != localPort {
+		return false
+	}
+	hostLower := strings.ToLower(strings.TrimSpace(host))
+	if hostLower == "127.0.0.1" || hostLower == "localhost" || hostLower == "10.0.2.2" {
+		return true
+	}
+	for _, ip := range localIPs {
+		if hostLower == strings.ToLower(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func discoverLocalIPv4s() []string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var ips []string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			if ipNet, ok := a.(*net.IPNet); ok {
+				if ip4 := ipNet.IP.To4(); ip4 != nil {
+					ips = append(ips, ip4.String())
+				}
+			}
+		}
+	}
+	return ips
 }
 
 // InstallCert installs XMCharles Root CA onto the Android device.

@@ -45,7 +45,7 @@ func setupTestEnv(t *testing.T) (*proxy.Server, *store.Store, *cert.Manager, *we
 	t.Cleanup(func() { _ = ps.Close() })
 
 	sp := sysproxy.NewManager(dir)
-	ws := web.NewServer("127.0.0.1:0", ps, st, cm, sp, nil)
+	ws := web.NewServer("127.0.0.1:0", ps, st, cm, sp, nil, nil)
 	if err := ws.Start(); err != nil {
 		t.Fatalf("web Start: %v", err)
 	}
