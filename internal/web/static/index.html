@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>XMCharles - HTTP/HTTPS/WebSocket 抓包工具</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="app">
+    <!-- Top Toolbar -->
+    <header class="toolbar">
+      <div class="toolbar-left">
+        <div class="brand">
+          <span class="brand-icon">XM</span>
+          <span class="brand-name">XMCharles</span>
+          <span id="proxyAddrBadge" class="badge badge-muted">:8888</span>
+        </div>
+
+        <div class="toolbar-divider"></div>
+
+        <button id="btnRecord" class="btn btn-icon active" title="开始 / 暂停抓包 (Space)">
+          <span class="rec-dot"></span>
+          <span id="btnRecordText">录制中</span>
+        </button>
+
+        <button id="btnClear" class="btn btn-icon" title="清空抓包记录 (Ctrl+K)">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>
+          <span>清空</span>
+        </button>
+
+        <div class="toolbar-divider"></div>
+
+        <button id="btnSysProxy" class="btn btn-proxy" title="一键接管 / 恢复 Windows 系统代理">
+          <span class="status-dot"></span>
+          <span id="btnSysProxyText">系统代理: 未开启</span>
+        </button>
+      </div>
+
+      <div class="toolbar-right">
+        <button id="btnSSLModal" class="btn btn-icon" title="配置 HTTPS 解密域名规则与上游代理">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <span id="btnSSLText">HTTPS 解密</span>
+        </button>
+
+        <button id="btnCertModal" class="btn btn-icon" title="安装根证书 &amp; 手机局域网抓包二维码">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span>证书 / 手机抓包</span>
+          <span id="caStatusDot" class="ca-dot warn" title="Windows 根证书尚未安装"></span>
+        </button>
+
+        <button id="btnExportHAR" class="btn btn-icon" title="导出当前筛选结果为 HAR 1.2 文件">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>导出 HAR</span>
+        </button>
+
+        <button id="btnTheme" class="btn btn-icon btn-only-icon" title="切换深色 / 浅色主题">
+          <svg id="themeIcon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+        </button>
+
+        <button id="btnQuit" class="btn btn-icon btn-danger-subtle" title="安全退出并自动恢复 Windows 系统代理">
+          <span>退出</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Filter Bar -->
+    <section class="filterbar">
+      <div class="search-box">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input id="filterSearch" type="text" placeholder="搜索 URL / 域名 / 路径 / 类型（支持 /正则/）..." autocomplete="off">
+        <button id="btnRegex" class="regex-toggle" title="切换正则表达式模式">.*</button>
+        <button id="btnClearSearch" class="clear-search hidden" title="清除搜索">×</button>
+      </div>
+
+      <select id="filterMethod" class="filter-select" title="按请求方法过滤">
+        <option value="ALL">方法: 全部</option>
+        <option value="GET">GET</option>
+        <option value="POST">POST</option>
+        <option value="PUT">PUT</option>
+        <option value="DELETE">DELETE</option>
+        <option value="PATCH">PATCH</option>
+        <option value="OPTIONS">OPTIONS</option>
+        <option value="HEAD">HEAD</option>
+        <option value="WS">WebSocket</option>
+        <option value="CONNECT">CONNECT</option>
+      </select>
+
+      <select id="filterStatus" class="filter-select" title="按状态码过滤">
+        <option value="ALL">状态: 全部</option>
+        <option value="2xx">2xx 成功</option>
+        <option value="3xx">3xx 重定向</option>
+        <option value="4xx">4xx 客户端错误</option>
+        <option value="5xx">5xx 服务端错误</option>
+        <option value="err">失败 / 超时</option>
+      </select>
+
+      <div class="type-chips" id="typeChips">
+        <button class="chip active" data-type="ALL">全部</button>
+        <button class="chip" data-type="json">JSON</button>
+        <button class="chip" data-type="html">HTML</button>
+        <button class="chip" data-type="js">JS</button>
+        <button class="chip" data-type="css">CSS</button>
+        <button class="chip" data-type="image">图片</button>
+        <button class="chip" data-type="ws">WS</button>
+      </div>
+
+      <div class="filterbar-right">
+        <label class="checkbox-label" title="有新请求时自动滚动到底部">
+          <input id="chkAutoScroll" type="checkbox" checked>
+          <span>自动滚动</span>
+        </label>
+        <span id="flowCounter" class="flow-counter">0 / 0</span>
+      </div>
+    </section>
+
+    <!-- Main Split Workspace -->
+    <main class="workspace">
+      <!-- Left Panel: Sequence & Structure -->
+      <aside class="left-pane" id="leftPane">
+        <div class="pane-tabs">
+          <button class="pane-tab active" data-view="sequence">Sequence 时序</button>
+          <button class="pane-tab" data-view="structure">Structure 树形</button>
+          <span id="hostFilterPill" class="host-pill hidden">
+            <span id="hostFilterText"></span>
+            <button id="btnClearHostFilter" title="取消域名筛选">×</button>
+          </span>
+        </div>
+
+        <!-- Sequence Table -->
+        <div id="sequenceView" class="list-container">
+          <table class="flow-table">
+            <thead>
+              <tr>
+                <th class="col-id">#</th>
+                <th class="col-method">方法</th>
+                <th class="col-status">状态</th>
+                <th class="col-host">域名</th>
+                <th class="col-path">路径</th>
+                <th class="col-type">类型</th>
+                <th class="col-size">大小</th>
+                <th class="col-time">耗时</th>
+              </tr>
+            </thead>
+            <tbody id="flowTableBody"></tbody>
+          </table>
+          <div id="emptyListHint" class="empty-hint">
+            <p>暂无抓包记录</p>
+            <p class="sub">开启顶部 <strong>系统代理</strong> 或配置设备代理为 <code id="hintProxyAddr">127.0.0.1:8888</code> 后即可实时捕获流量</p>
+          </div>
+        </div>
+
+        <!-- Structure Tree -->
+        <div id="structureView" class="tree-container hidden">
+          <div id="structureTree" class="tree-root"></div>
+          <div id="emptyTreeHint" class="empty-hint">
+            <p>暂无域名树</p>
+            <p class="sub">捕获到请求后将按协议、域名与路径层级自动归类</p>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Vertical Resizer -->
+      <div class="resizer-v" id="vResizer"></div>
+
+      <!-- Right Panel: Request & Response Inspector -->
+      <section class="right-pane" id="rightPane">
+        <!-- Onboarding Empty State -->
+        <div id="inspectorEmpty" class="inspector-empty">
+          <div class="welcome-card">
+            <h2>XMCharles 抓包控制台</h2>
+            <p class="welcome-sub">轻量级 Windows HTTP / HTTPS / WebSocket 抓包工具</p>
+            <div class="guide-steps">
+              <div class="guide-step">
+                <span class="step-num">1</span>
+                <div>
+                  <strong>安装根证书（用于 HTTPS 解密）</strong>
+                  <p>点击顶部「证书 / 手机抓包」，一键安装 XMCharles Root CA 到 Windows 信任根证书存储。</p>
+                </div>
+              </div>
+              <div class="guide-step">
+                <span class="step-num">2</span>
+                <div>
+                  <strong>开启 Windows 系统代理</strong>
+                  <p>点击顶部「系统代理」按钮即可开始接管本机浏览器与桌面应用流量，退出时会自动恢复原有代理设置。</p>
+                </div>
+              </div>
+              <div class="guide-step">
+                <span class="step-num">3</span>
+                <div>
+                  <strong>手机局域网抓包</strong>
+                  <p>在「证书 / 手机抓包」中扫码下载证书并配置 Wi-Fi 手动代理，也可在手机浏览器直接访问 <code>http://xmcharles.local/ssl</code>。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Active Flow Detail -->
+        <div id="inspectorDetail" class="inspector-detail hidden">
+          <div class="detail-header">
+            <div class="detail-url-row">
+              <span id="detMethod" class="method-badge">GET</span>
+              <span id="detStatus" class="status-badge">200</span>
+              <div id="detURL" class="detail-url" title="点击复制完整 URL"></div>
+            </div>
+            <div class="detail-meta-row">
+              <div class="detail-meta-tags">
+                <span id="detProto" class="meta-tag">HTTP/1.1</span>
+                <span id="detClient" class="meta-tag">127.0.0.1</span>
+                <span id="detSize" class="meta-tag">↑ 0 B / ↓ 0 B</span>
+                <span id="detDuration" class="meta-tag">0 ms</span>
+                <span id="detTime" class="meta-tag">--:--:--</span>
+              </div>
+              <div class="detail-actions">
+                <button id="btnCopyURL" class="btn btn-xs">复制 URL</button>
+                <button id="btnCopyCurl" class="btn btn-xs">复制 cURL</button>
+                <button id="btnExportOneHAR" class="btn btn-xs">导出 HAR</button>
+                <button id="btnBypassHost" class="btn btn-xs" title="将该域名加入 HTTPS 跳过解密列表">跳过 SSL</button>
+              </div>
+            </div>
+            <div id="detErrorBanner" class="error-banner hidden"></div>
+          </div>
+
+          <div class="detail-split">
+            <!-- Top Half: Request -->
+            <div class="detail-section" id="reqSection">
+              <div class="section-bar">
+                <span class="section-title">Request</span>
+                <div class="sub-tabs" id="reqTabs">
+                  <button class="sub-tab active" data-tab="overview">概览</button>
+                  <button class="sub-tab" data-tab="headers">Headers</button>
+                  <button class="sub-tab" data-tab="query">Query</button>
+                  <button class="sub-tab" data-tab="cookies">Cookies</button>
+                  <button class="sub-tab" data-tab="body">Body</button>
+                  <button class="sub-tab" data-tab="raw">Raw</button>
+                </div>
+                <div class="section-tools" id="reqBodyTools"></div>
+              </div>
+              <div class="section-content" id="reqContent"></div>
+            </div>
+
+            <!-- Horizontal Resizer -->
+            <div class="resizer-h" id="hResizer"></div>
+
+            <!-- Bottom Half: Response / WebSocket -->
+            <div class="detail-section" id="resSection">
+              <div class="section-bar">
+                <span class="section-title" id="resSectionTitle">Response</span>
+                <div class="sub-tabs" id="resTabs">
+                  <button class="sub-tab active" data-tab="body">Body</button>
+                  <button class="sub-tab" data-tab="headers">Headers</button>
+                  <button class="sub-tab" data-tab="cookies">Cookies</button>
+                  <button class="sub-tab" data-tab="raw">Raw</button>
+                  <button class="sub-tab hidden" data-tab="ws" id="tabWS">WebSocket <span id="wsBadge" class="mini-badge">0</span></button>
+                </div>
+                <div class="section-tools" id="resBodyTools"></div>
+              </div>
+              <div class="section-content" id="resContent"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Context Menu -->
+    <div id="contextMenu" class="context-menu hidden">
+      <button data-action="copy-url">复制完整 URL</button>
+      <button data-action="copy-curl">复制为 cURL</button>
+      <button data-action="export-har">导出此请求为 HAR</button>
+      <div class="ctx-sep"></div>
+      <button data-action="filter-host">仅看该域名请求</button>
+      <button data-action="bypass-ssl">对该域名跳过 HTTPS 解密</button>
+      <button data-action="clear-host" class="danger">清空该域名记录</button>
+    </div>
+
+    <!-- Modal: Cert & Mobile Setup -->
+    <div id="modalCert" class="modal-backdrop hidden">
+      <div class="modal modal-lg">
+        <div class="modal-header">
+          <h3>根证书管理 &amp; 局域网手机抓包</h3>
+          <button class="modal-close" data-close="modalCert">×</button>
+        </div>
+        <div class="modal-body cert-grid">
+          <div class="cert-card">
+            <h4>Windows 本机 HTTPS 抓包</h4>
+            <div id="caStatusBox" class="status-box warn">检测中...</div>
+            <p class="help-text">HTTPS 抓包需要系统信任本机生成的 XMCharles Root CA。该证书仅保存在你的电脑本地，不会上传到任何外部服务器。</p>
+            <div class="path-row">
+              <span class="label">证书路径：</span>
+              <code id="caPathText">-</code>
+            </div>
+            <div class="btn-row">
+              <button id="btnInstallWinCA" class="btn btn-primary">一键安装到 Windows 根证书</button>
+              <a class="btn" href="/cert/download" download="xmcharles-ca.crt">下载 .crt 文件</a>
+            </div>
+            <p class="help-tip">点击一键安装后，Windows 会弹出官方安全确认框，点「是」即可完成信任。安装后重启浏览器生效。</p>
+          </div>
+
+          <div class="cert-card">
+            <h4>手机 / 局域网设备抓包</h4>
+            <div class="lan-row">
+              <label for="lanIPSelect">本机局域网 IP：</label>
+              <select id="lanIPSelect" class="filter-select"></select>
+              <span class="proxy-port-tag">端口：<strong id="modalProxyPort">8888</strong></span>
+            </div>
+            <div class="qr-box">
+              <img id="certQRImg" alt="手机扫码下载证书" width="180" height="180">
+              <div class="qr-instructions">
+                <p><strong>扫码直接下载证书</strong></p>
+                <p class="help-text">确保手机与电脑在同一 Wi-Fi 下，使用手机浏览器扫码打开引导页，或在配置好手机 Wi-Fi 代理后访问：</p>
+                <code class="quick-url">http://xmcharles.local/ssl</code>
+                <code class="quick-url">http://chls.pro/ssl</code>
+                <p class="help-tip">注意：如果手机连不上代理，请在 Windows 防火墙允许 XMCharles 通过专用网络。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: SSL Proxying & Upstream Proxy -->
+    <div id="modalSSL" class="modal-backdrop hidden">
+      <div class="modal">
+        <div class="modal-header">
+          <h3>HTTPS 解密规则 &amp; 上游代理设置</h3>
+          <button class="modal-close" data-close="modalSSL">×</button>
+        </div>
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="switch-row">
+              <input id="sslEnabled" type="checkbox">
+              <span><strong>开启 HTTPS 解密（SSL Proxying）</strong></span>
+            </label>
+            <p class="help-text">关闭后所有 HTTPS 请求仅以 CONNECT 隧道转发，不解密内容。</p>
+          </div>
+
+          <div class="form-group">
+            <label class="field-label">解密模式</label>
+            <div class="radio-group">
+              <label><input type="radio" name="sslMode" value="all"> 解密全部域名（排除下方跳过列表）</label>
+              <label><input type="radio" name="sslMode" value="include"> 仅解密下方白名单域名（类似 Charles 默认模式）</label>
+            </div>
+          </div>
+
+          <div class="form-group" id="sslIncludeGroup">
+            <label class="field-label" for="sslIncludeHosts">仅解密白名单（每行一个域名，支持通配符 <code>*.example.com</code>）</label>
+            <textarea id="sslIncludeHosts" rows="4" placeholder="*.example.com&#10;api.github.com"></textarea>
+          </div>
+
+          <div class="form-group">
+            <label class="field-label" for="sslExcludeHosts">跳过 HTTPS 解密（黑名单，适用于存在 SSL Pinning 的应用，每行一个）</label>
+            <textarea id="sslExcludeHosts" rows="4" placeholder="*.apple.com&#10;pinning.example.com"></textarea>
+          </div>
+
+          <hr class="modal-sep">
+
+          <div class="form-group">
+            <label class="field-label" for="upstreamProxyInput">上游 HTTP 代理（可选，适合与 Clash / V2Ray / 公司代理联用）</label>
+            <input id="upstreamProxyInput" type="text" class="text-input" placeholder="例如 http://127.0.0.1:7890（留空则直连）">
+          </div>
+
+          <div class="modal-footer">
+            <button class="btn" data-close="modalSSL">取消</button>
+            <button id="btnSaveSSL" class="btn btn-primary">保存设置</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

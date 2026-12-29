@@ -1,0 +1,11 @@
+# Build binaries
+XMCharles.exe
+*.exe
+*.test
+*.out
+
+# Local runtime data
+xmcharles-data/
+*.crt
+*.key
+sysproxy_backup.json
