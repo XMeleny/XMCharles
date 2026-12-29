@@ -24,6 +24,7 @@
       host: ''
     },
     autoScroll: true,
+    pendingAutoScroll: false,
     ctxFlowId: null,
     renderScheduled: false,
     android: {
@@ -411,6 +412,10 @@
 
   function renderSequenceTable(list) {
     els.emptyListHint.classList.toggle('hidden', list.length > 0);
+    const prevScrollTop = els.sequenceView.scrollTop;
+    const shouldScrollBottom = state.pendingAutoScroll && state.autoScroll && list.length > 0;
+    state.pendingAutoScroll = false;
+
     const html = list.map((f) => {
       const selected = f.id === state.selectedId ? ' selected' : '';
       const statusTxt = f.status === 'error' ? 'ERR' : (f.statusCode || (f.status === 'active' ? '...' : '-'));
@@ -428,9 +433,27 @@
     }).join('');
 
     els.flowTableBody.innerHTML = html;
-    if (state.autoScroll && list.length > 0) {
+    if (shouldScrollBottom) {
       els.sequenceView.scrollTop = els.sequenceView.scrollHeight;
+    } else {
+      els.sequenceView.scrollTop = prevScrollTop;
     }
+  }
+
+  function syncSelectedRow() {
+    els.flowTableBody.querySelectorAll('tr.selected').forEach((el) => el.classList.remove('selected'));
+    els.structureTree.querySelectorAll('.tree-row.selected').forEach((el) => el.classList.remove('selected'));
+    if (state.selectedId != null) {
+      const tr = els.flowTableBody.querySelector(`tr[data-id="${state.selectedId}"]`);
+      if (tr) tr.classList.add('selected');
+      const node = els.structureTree.querySelector(`.tree-row[data-id="${state.selectedId}"]`);
+      if (node) node.classList.add('selected');
+    }
+  }
+
+  function isSequenceNearBottom() {
+    const el = els.sequenceView;
+    return el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
   }
 
   function renderStructureTree(list) {
@@ -471,14 +494,16 @@
       </div>`;
     }).join('');
 
+    const prevTreeScroll = els.structureView.scrollTop;
     els.structureTree.innerHTML = html;
+    els.structureView.scrollTop = prevTreeScroll;
   }
 
   // ---- Flow Detail Inspector ----
   async function selectFlow(id) {
     state.selectedId = id;
     state.wsSelectedId = null;
-    scheduleRender();
+    syncSelectedRow();
     try {
       const flow = await api(`/api/flows/${id}`);
       if (state.selectedId !== id) return;
@@ -492,6 +517,19 @@
     } catch (err) {
       showToast(`加载请求详情失败: ${err.message}`);
     }
+  }
+
+  async function refreshSelectedFlow(id) {
+    try {
+      const flow = await api(`/api/flows/${id}`);
+      if (state.selectedId !== id) return;
+      const reqScroll = els.reqContent.scrollTop;
+      const resScroll = els.resContent.scrollTop;
+      state.selectedFlow = flow;
+      renderInspector();
+      els.reqContent.scrollTop = reqScroll;
+      els.resContent.scrollTop = resScroll;
+    } catch {}
   }
 
   function renderInspector() {
@@ -788,6 +826,11 @@
       payloadHTML = `<pre class="code-pre">${hl || escapeHTML(selMsg.payload || '')}</pre>`;
     }
 
+    const prevWsTable = els.resContent.querySelector('.ws-table-wrap');
+    const prevWsPayload = els.resContent.querySelector('.ws-payload-box');
+    const prevTableScroll = prevWsTable ? prevWsTable.scrollTop : 0;
+    const prevPayloadScroll = prevWsPayload ? prevWsPayload.scrollTop : 0;
+
     els.resContent.innerHTML = `
       <div class="ws-layout">
         <div class="ws-table-wrap">
@@ -801,6 +844,11 @@
         <div class="ws-payload-box">${payloadHTML}</div>
       </div>
     `;
+
+    const newWsTable = els.resContent.querySelector('.ws-table-wrap');
+    const newWsPayload = els.resContent.querySelector('.ws-payload-box');
+    if (newWsTable) newWsTable.scrollTop = prevTableScroll;
+    if (newWsPayload) newWsPayload.scrollTop = prevPayloadScroll;
 
     const wsBody = $('wsTableBody');
     if (wsBody) {
@@ -906,8 +954,12 @@
         break;
       case 'flow_add': {
         const f = ev.data;
+        const nearBottom = isSequenceNearBottom();
         state.flows.push(f);
         state.flowMap.set(f.id, f);
+        if (state.autoScroll && nearBottom) {
+          state.pendingAutoScroll = true;
+        }
         scheduleRender();
         break;
       }
@@ -922,7 +974,7 @@
         }
         scheduleRender();
         if (state.selectedId === f.id) {
-          selectFlow(f.id);
+          refreshSelectedFlow(f.id);
         }
         break;
       }
