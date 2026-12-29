@@ -15,6 +15,7 @@ import (
 
 	qrcode "github.com/skip2/go-qrcode"
 
+	"xmcharles/internal/android"
 	"xmcharles/internal/cert"
 	"xmcharles/internal/model"
 	"xmcharles/internal/proxy"
@@ -32,6 +33,7 @@ type Server struct {
 	store       *store.Store
 	certMgr     *cert.Manager
 	sysProxyMgr *sysproxy.Manager
+	androidMgr  *android.Manager
 	onQuit      func()
 
 	listener net.Listener
@@ -52,6 +54,7 @@ func NewServer(
 		store:       st,
 		certMgr:     certMgr,
 		sysProxyMgr: sysProxyMgr,
+		androidMgr:  android.NewManager(certMgr),
 		onQuit:      onQuit,
 	}
 }
@@ -83,6 +86,9 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/api/upstream", s.loopbackOnly(s.handleUpstream))
 	mux.HandleFunc("/api/export/har", s.loopbackOnly(s.handleExportHAR))
 	mux.HandleFunc("/api/cert/install-windows", s.loopbackOnly(s.handleInstallWindowsCert))
+	mux.HandleFunc("/api/android/devices", s.loopbackOnly(s.handleAndroidDevices))
+	mux.HandleFunc("/api/android/proxy", s.loopbackOnly(s.handleAndroidProxy))
+	mux.HandleFunc("/api/android/cert", s.loopbackOnly(s.handleAndroidCert))
 	mux.HandleFunc("/api/quit", s.loopbackOnly(s.handleQuit))
 
 	subFS, err := fs.Sub(staticFS, "static")
@@ -505,6 +511,58 @@ func (s *Server) handleInstallWindowsCert(w http.ResponseWriter, r *http.Request
 		"message":     msg,
 		"caInstalled": s.certMgr.IsInstalledInWindowsUserStore(),
 	})
+}
+
+func (s *Server) handleAndroidDevices(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.androidMgr.Status())
+}
+
+func (s *Server) handleAndroidProxy(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		Serial        string `json:"serial"`
+		Enabled       bool   `json:"enabled"`
+		ProxyAddr     string `json:"proxyAddr"`
+		UseUSBReverse bool   `json:"useUSBReverse"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	res, err := s.androidMgr.SetProxy(body.Serial, body.Enabled, body.ProxyAddr, body.UseUSBReverse, s.proxySrv.Port())
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, res)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleAndroidCert(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		Serial string `json:"serial"`
+		Mode   string `json:"mode"` // "user" or "system"
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	res, err := s.androidMgr.InstallCert(body.Serial, body.Mode)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, res)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleQuit(w http.ResponseWriter, r *http.Request) {

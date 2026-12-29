@@ -35,6 +35,12 @@
           <span class="status-dot"></span>
           <span id="btnSysProxyText">系统代理: 未开启</span>
         </button>
+
+        <button id="btnAndroidModal" class="btn btn-icon" title="通过 ADB 管理 Android 设备代理与根证书安装">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="3" width="12" height="18" rx="2"/><line x1="11" y1="18" x2="13" y2="18"/></svg>
+          <span id="btnAndroidText">Android</span>
+          <span id="androidDot" class="ca-dot hidden"></span>
+        </button>
       </div>
 
       <div class="toolbar-right">
@@ -364,6 +370,72 @@
             <button class="btn" data-close="modalSSL">取消</button>
             <button id="btnSaveSSL" class="btn btn-primary">保存设置</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Android ADB Device Proxy & Cert -->
+    <div id="modalAndroid" class="modal-backdrop hidden">
+      <div class="modal modal-lg">
+        <div class="modal-header">
+          <h3>Android 设备管理（ADB 证书安装 &amp; 代理开关）</h3>
+          <button class="modal-close" data-close="modalAndroid">×</button>
+        </div>
+        <div class="modal-body">
+          <div class="android-top-bar">
+            <label for="androidDeviceSelect" class="field-label" style="margin:0">选择设备：</label>
+            <select id="androidDeviceSelect" class="filter-select" style="flex:1;min-width:240px"></select>
+            <button id="btnRefreshAndroid" class="btn">刷新设备</button>
+          </div>
+          <div id="androidADBInfo" class="help-tip" style="margin:6px 0 14px">正在检测 ADB...</div>
+
+          <div class="cert-grid">
+            <!-- Proxy Toggle Card -->
+            <div class="cert-card">
+              <h4>切换 Android 全局代理（Toggle）</h4>
+              <div id="androidProxyStatusBox" class="status-box warn">请先连接并选择 Android 设备</div>
+
+              <div class="form-group" style="margin-bottom:10px">
+                <label class="field-label" for="androidProxyAddr">目标代理地址（host:port）</label>
+                <input id="androidProxyAddr" type="text" class="text-input" placeholder="例如 192.168.1.10:8888">
+              </div>
+
+              <div class="quick-fill-row">
+                <button id="btnFillLANProxy" class="btn btn-xs" type="button">本机局域网</button>
+                <button id="btnFillUSBProxy" class="btn btn-xs" type="button">USB 直连 (127.0.0.1)</button>
+                <button id="btnFillEmuProxy" class="btn btn-xs" type="button">模拟器 (10.0.2.2)</button>
+              </div>
+
+              <label class="checkbox-label" style="margin:10px 0 12px">
+                <input id="chkAndroidUSBReverse" type="checkbox">
+                <span>开启时自动配置 <code>adb reverse</code>（免同 Wi-Fi，USB 线直连抓包）</span>
+              </label>
+
+              <div class="btn-row">
+                <button id="btnToggleAndroidProxy" class="btn btn-primary" disabled>开启代理到此地址</button>
+                <button id="btnClearAndroidProxy" class="btn hidden" disabled>关闭并恢复直连</button>
+              </div>
+              <p class="help-tip">通过 <code>adb shell settings put global http_proxy</code> 实时生效，关闭时会同步清理并触发系统广播恢复直连。</p>
+            </div>
+
+            <!-- Certificate Install Card -->
+            <div class="cert-card">
+              <h4>安装 XMCharles 根证书到设备</h4>
+              <div id="androidCertStatusBox" class="status-box warn">未选择设备</div>
+              <div class="path-row">
+                <span class="label">Android 证书文件名：</span>
+                <code id="androidCertFile">-</code>
+              </div>
+              <p class="help-text">支持两种安装方式：普通手机使用「用户证书」即可抓浏览器及信任用户证书的 App；调试机 / 模拟器（支持 <code>adb root</code>）可安装为「系统证书」以抓取全量 App HTTPS。</p>
+              <div class="btn-row">
+                <button id="btnInstallAndroidUserCert" class="btn btn-primary" disabled>安装为用户证书（免 Root）</button>
+                <button id="btnInstallAndroidSysCert" class="btn" disabled>安装为系统证书（需 adb root）</button>
+              </div>
+              <p class="help-tip">免 Root 模式会将证书推送至手机 <code>/sdcard/Download/xmcharles-ca.crt</code> 并自动打开手机安装/安全设置页。</p>
+            </div>
+          </div>
+
+          <div id="androidLogBox" class="android-log hidden"></div>
         </div>
       </div>
     </div>

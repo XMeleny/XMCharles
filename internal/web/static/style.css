@@ -1271,6 +1271,44 @@ textarea:focus, .text-input:focus {
   margin-top: 16px;
 }
 
+/* Android Modal */
+.android-top-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.quick-fill-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.android-log {
+  margin-top: 14px;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+}
+
+.android-log.err {
+  border-color: rgba(239, 68, 68, 0.5);
+  color: #fca5a5;
+}
+
+.android-log.ok {
+  border-color: rgba(16, 185, 129, 0.5);
+}
+
 /* Toast */
 .toast {
   position: fixed;

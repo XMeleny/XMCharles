@@ -1,12 +1,14 @@
 package cert
 
 import (
+	"crypto/md5"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/binary"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -94,6 +96,22 @@ func (m *Manager) CACertDER() []byte {
 	out := make([]byte, len(m.caCertDER))
 	copy(out, m.caCertDER)
 	return out
+}
+
+// AndroidSubjectHash returns the OpenSSL subject_hash_old (8-char lowercase hex)
+// used by Android for CA certificate filenames (<hash>.0).
+func (m *Manager) AndroidSubjectHash() string {
+	if m.caCert == nil {
+		return ""
+	}
+	return SubjectHashOld(m.caCert.RawSubject)
+}
+
+// SubjectHashOld computes OpenSSL's X509_NAME_hash_old: little-endian uint32 of MD5(RawSubject).
+func SubjectHashOld(rawSubject []byte) string {
+	sum := md5.Sum(rawSubject)
+	val := binary.LittleEndian.Uint32(sum[:4])
+	return fmt.Sprintf("%08x", val)
 }
 
 func (m *Manager) loadOrCreateCA() error {

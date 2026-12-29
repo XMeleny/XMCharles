@@ -25,7 +25,15 @@
     },
     autoScroll: true,
     ctxFlowId: null,
-    renderScheduled: false
+    renderScheduled: false,
+    android: {
+      adbAvailable: false,
+      adbPath: '',
+      adbError: '',
+      certFilename: '',
+      devices: [],
+      selectedSerial: ''
+    }
   };
 
   const $ = (id) => document.getElementById(id);
@@ -38,6 +46,9 @@
     btnClear: $('btnClear'),
     btnSysProxy: $('btnSysProxy'),
     btnSysProxyText: $('btnSysProxyText'),
+    btnAndroidModal: $('btnAndroidModal'),
+    btnAndroidText: $('btnAndroidText'),
+    androidDot: $('androidDot'),
     btnSSLModal: $('btnSSLModal'),
     btnSSLText: $('btnSSLText'),
     btnCertModal: $('btnCertModal'),
@@ -106,6 +117,23 @@
     sslExcludeHosts: $('sslExcludeHosts'),
     upstreamProxyInput: $('upstreamProxyInput'),
     btnSaveSSL: $('btnSaveSSL'),
+    modalAndroid: $('modalAndroid'),
+    androidDeviceSelect: $('androidDeviceSelect'),
+    btnRefreshAndroid: $('btnRefreshAndroid'),
+    androidADBInfo: $('androidADBInfo'),
+    androidProxyStatusBox: $('androidProxyStatusBox'),
+    androidProxyAddr: $('androidProxyAddr'),
+    btnFillLANProxy: $('btnFillLANProxy'),
+    btnFillUSBProxy: $('btnFillUSBProxy'),
+    btnFillEmuProxy: $('btnFillEmuProxy'),
+    chkAndroidUSBReverse: $('chkAndroidUSBReverse'),
+    btnToggleAndroidProxy: $('btnToggleAndroidProxy'),
+    btnClearAndroidProxy: $('btnClearAndroidProxy'),
+    androidCertStatusBox: $('androidCertStatusBox'),
+    androidCertFile: $('androidCertFile'),
+    btnInstallAndroidUserCert: $('btnInstallAndroidUserCert'),
+    btnInstallAndroidSysCert: $('btnInstallAndroidSysCert'),
+    androidLogBox: $('androidLogBox'),
     toast: $('toast')
   };
 
@@ -1003,6 +1031,214 @@
     els.sslIncludeGroup.style.opacity = mode === 'include' ? '1' : '0.5';
   }
 
+  // ---- Android ADB Device Management ----
+  function getDefaultAndroidProxyAddr() {
+    const saved = localStorage.getItem('xmcharles_android_proxy');
+    if (saved) return saved;
+    const port = state.app?.proxyPort || 8888;
+    const ip = (state.app?.lanIPs && state.app.lanIPs.length) ? state.app.lanIPs[0] : '127.0.0.1';
+    return `${ip}:${port}`;
+  }
+
+  function selectedAndroidDevice() {
+    return state.android.devices.find((d) => d.serial === state.android.selectedSerial) || null;
+  }
+
+  async function refreshAndroidDevices(silent = false) {
+    if (!silent) {
+      els.btnRefreshAndroid.disabled = true;
+      els.btnRefreshAndroid.textContent = '刷新中...';
+    }
+    try {
+      const data = await api('/api/android/devices');
+      state.android.adbAvailable = !!data.adbAvailable;
+      state.android.adbPath = data.adbPath || '';
+      state.android.adbError = data.adbError || '';
+      state.android.certFilename = data.certFilename || '';
+      state.android.devices = data.devices || [];
+
+      if (!state.android.devices.some((d) => d.serial === state.android.selectedSerial)) {
+        const online = state.android.devices.find((d) => d.state === 'device') || state.android.devices[0];
+        state.android.selectedSerial = online ? online.serial : '';
+      }
+      renderAndroidPanel();
+    } catch (err) {
+      if (!silent) showToast(`刷新 Android 设备失败: ${err.message}`, 3500);
+    } finally {
+      if (!silent) {
+        els.btnRefreshAndroid.disabled = false;
+        els.btnRefreshAndroid.textContent = '刷新设备';
+      }
+    }
+  }
+
+  function renderAndroidPanel() {
+    const a = state.android;
+    const onlineDevices = a.devices.filter((d) => d.state === 'device');
+    const anyProxyOn = onlineDevices.some((d) => d.proxyEnabled);
+
+    // Sync toolbar indicator
+    if (onlineDevices.length > 0) {
+      els.btnAndroidText.textContent = anyProxyOn
+        ? `Android (${onlineDevices.length} · 代理中)`
+        : `Android (${onlineDevices.length})`;
+      els.androidDot.className = `ca-dot ${anyProxyOn ? 'ok' : 'warn'}`;
+    } else {
+      els.btnAndroidText.textContent = 'Android';
+      els.androidDot.className = 'ca-dot hidden';
+    }
+
+    // ADB info text
+    if (!a.adbAvailable) {
+      els.androidADBInfo.textContent = a.adbError || '未检测到 adb，请安装 Android Platform-Tools 并加入 PATH。';
+      els.androidADBInfo.style.color = 'var(--red)';
+    } else {
+      els.androidADBInfo.textContent = `ADB 路径：${a.adbPath}（已发现 ${a.devices.length} 台设备）`;
+      els.androidADBInfo.style.color = '';
+    }
+
+    els.androidCertFile.textContent = a.certFilename || '-';
+
+    // Device select options
+    if (!a.devices.length) {
+      els.androidDeviceSelect.innerHTML = '<option value="">未检测到已连接的 Android 设备（请开启 USB 调试）</option>';
+    } else {
+      els.androidDeviceSelect.innerHTML = a.devices.map((d) => {
+        const ver = d.androidVersion ? `Android ${d.androidVersion}` : d.state;
+        const proxyTag = d.state !== 'device'
+          ? `[${d.state}]`
+          : (d.proxyEnabled ? `[代理: ${d.currentProxy}]` : '[直连]');
+        return `<option value="${escapeHTML(d.serial)}">${escapeHTML(d.model)} (${escapeHTML(d.serial)}) · ${escapeHTML(ver)} ${escapeHTML(proxyTag)}</option>`;
+      }).join('');
+      els.androidDeviceSelect.value = a.selectedSerial;
+    }
+
+    if (!els.androidProxyAddr.value.trim()) {
+      els.androidProxyAddr.value = getDefaultAndroidProxyAddr();
+    }
+
+    const dev = selectedAndroidDevice();
+    const ready = !!(a.adbAvailable && dev && dev.state === 'device');
+
+    els.btnToggleAndroidProxy.disabled = !ready;
+    els.btnClearAndroidProxy.disabled = !ready;
+    els.btnInstallAndroidUserCert.disabled = !ready;
+    els.btnInstallAndroidSysCert.disabled = !ready;
+
+    if (!dev) {
+      els.androidProxyStatusBox.className = 'status-box warn';
+      els.androidProxyStatusBox.textContent = '请通过 USB 或无线 ADB 连接 Android 设备后点击「刷新设备」';
+      els.androidCertStatusBox.className = 'status-box warn';
+      els.androidCertStatusBox.textContent = '未选择设备';
+      els.btnClearAndroidProxy.classList.add('hidden');
+      els.btnToggleAndroidProxy.textContent = '开启代理到此地址';
+      return;
+    }
+
+    if (dev.state !== 'device') {
+      els.androidProxyStatusBox.className = 'status-box warn';
+      els.androidProxyStatusBox.textContent = `设备状态异常：${dev.state}（请在手机屏幕上点击允许 USB 调试）`;
+      els.androidCertStatusBox.className = 'status-box warn';
+      els.androidCertStatusBox.textContent = `设备状态：${dev.state}`;
+      els.btnClearAndroidProxy.classList.add('hidden');
+      return;
+    }
+
+    // Proxy status & smart toggle button label
+    const targetAddr = els.androidProxyAddr.value.trim();
+    if (dev.proxyEnabled) {
+      els.androidProxyStatusBox.className = 'status-box ok';
+      els.androidProxyStatusBox.textContent = `✓ 当前设备代理已开启：${dev.currentProxy}`;
+      if (targetAddr && targetAddr !== dev.currentProxy) {
+        els.btnToggleAndroidProxy.textContent = '切换到此新地址';
+        els.btnToggleAndroidProxy.classList.add('btn-primary');
+        els.btnClearAndroidProxy.classList.remove('hidden');
+      } else {
+        els.btnToggleAndroidProxy.textContent = '关闭代理（恢复直连）';
+        els.btnToggleAndroidProxy.classList.remove('btn-primary');
+        els.btnClearAndroidProxy.classList.add('hidden');
+      }
+    } else {
+      els.androidProxyStatusBox.className = 'status-box warn';
+      els.androidProxyStatusBox.textContent = '当前设备代理未开启（直连）';
+      els.btnToggleAndroidProxy.textContent = '开启代理到此地址';
+      els.btnToggleAndroidProxy.classList.add('btn-primary');
+      els.btnClearAndroidProxy.classList.add('hidden');
+    }
+
+    // Cert status
+    if (dev.systemCertInstalled) {
+      els.androidCertStatusBox.className = 'status-box ok';
+      els.androidCertStatusBox.textContent = `✓ 已检测到系统证书 ${dev.certFilename}`;
+    } else {
+      els.androidCertStatusBox.className = 'status-box warn';
+      els.androidCertStatusBox.textContent = '未检测到系统级证书（若已安装为用户证书可忽略此提示）';
+    }
+  }
+
+  function showAndroidLog(ok, message, details) {
+    els.androidLogBox.classList.remove('hidden', 'ok', 'err');
+    els.androidLogBox.classList.add(ok ? 'ok' : 'err');
+    els.androidLogBox.textContent = details ? `${message}\n${details}` : message;
+  }
+
+  async function setAndroidProxy(enabled) {
+    const dev = selectedAndroidDevice();
+    if (!dev) return;
+    const addr = els.androidProxyAddr.value.trim();
+    if (enabled && addr) {
+      localStorage.setItem('xmcharles_android_proxy', addr);
+    }
+
+    els.btnToggleAndroidProxy.disabled = true;
+    els.btnClearAndroidProxy.disabled = true;
+    try {
+      const res = await fetch('/api/android/proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          serial: dev.serial,
+          enabled,
+          proxyAddr: addr,
+          useUSBReverse: els.chkAndroidUSBReverse.checked
+        })
+      });
+      const data = await res.json();
+      showAndroidLog(!!data.ok, data.message || '', data.details || '');
+      showToast(data.message || (data.ok ? '操作成功' : '操作失败'), 3500);
+      await refreshAndroidDevices(true);
+    } catch (err) {
+      showAndroidLog(false, `请求失败: ${err.message}`, '');
+      showToast(`切换 Android 代理失败: ${err.message}`, 3500);
+    } finally {
+      renderAndroidPanel();
+    }
+  }
+
+  async function installAndroidCert(mode) {
+    const dev = selectedAndroidDevice();
+    if (!dev) return;
+    els.btnInstallAndroidUserCert.disabled = true;
+    els.btnInstallAndroidSysCert.disabled = true;
+    showAndroidLog(true, mode === 'system' ? '正在执行 adb root 并安装系统证书...' : '正在推送证书到手机并拉起安装引导...', '');
+    try {
+      const res = await fetch('/api/android/cert', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ serial: dev.serial, mode })
+      });
+      const data = await res.json();
+      showAndroidLog(!!data.ok, data.message || '', data.details || '');
+      showToast(data.message || (data.ok ? '安装完成' : '安装失败'), 4000);
+      await refreshAndroidDevices(true);
+    } catch (err) {
+      showAndroidLog(false, `安装失败: ${err.message}`, '');
+      showToast(`安装 Android 证书失败: ${err.message}`, 4000);
+    } finally {
+      renderAndroidPanel();
+    }
+  }
+
   // ---- Resizers ----
   function setupResizers() {
     // Vertical splitter (leftPane width)
@@ -1078,6 +1314,54 @@
     };
 
     els.btnSSLModal.onclick = openSSLModal;
+    els.btnAndroidModal.onclick = async () => {
+      openModal('modalAndroid');
+      await refreshAndroidDevices();
+    };
+    els.btnRefreshAndroid.onclick = () => refreshAndroidDevices();
+    els.androidDeviceSelect.onchange = () => {
+      state.android.selectedSerial = els.androidDeviceSelect.value;
+      renderAndroidPanel();
+    };
+    els.androidProxyAddr.oninput = () => {
+      const v = els.androidProxyAddr.value.trim();
+      if (v.startsWith('127.0.0.1:') || v.startsWith('localhost:')) {
+        els.chkAndroidUSBReverse.checked = true;
+      }
+      renderAndroidPanel();
+    };
+    els.btnFillLANProxy.onclick = () => {
+      const port = state.app?.proxyPort || 8888;
+      const ip = (state.app?.lanIPs && state.app.lanIPs.length) ? state.app.lanIPs[0] : '127.0.0.1';
+      els.androidProxyAddr.value = `${ip}:${port}`;
+      els.chkAndroidUSBReverse.checked = false;
+      renderAndroidPanel();
+    };
+    els.btnFillUSBProxy.onclick = () => {
+      const port = state.app?.proxyPort || 8888;
+      els.androidProxyAddr.value = `127.0.0.1:${port}`;
+      els.chkAndroidUSBReverse.checked = true;
+      renderAndroidPanel();
+    };
+    els.btnFillEmuProxy.onclick = () => {
+      const port = state.app?.proxyPort || 8888;
+      els.androidProxyAddr.value = `10.0.2.2:${port}`;
+      els.chkAndroidUSBReverse.checked = false;
+      renderAndroidPanel();
+    };
+    els.btnToggleAndroidProxy.onclick = () => {
+      const dev = selectedAndroidDevice();
+      if (!dev) return;
+      const targetAddr = els.androidProxyAddr.value.trim();
+      if (dev.proxyEnabled && (!targetAddr || targetAddr === dev.currentProxy)) {
+        setAndroidProxy(false);
+      } else {
+        setAndroidProxy(true);
+      }
+    };
+    els.btnClearAndroidProxy.onclick = () => setAndroidProxy(false);
+    els.btnInstallAndroidUserCert.onclick = () => installAndroidCert('user');
+    els.btnInstallAndroidSysCert.onclick = () => installAndroidCert('system');
     els.btnCertModal.onclick = async () => {
       try {
         const app = await api('/api/state');
@@ -1328,6 +1612,7 @@
         els.contextMenu.classList.add('hidden');
         closeModal('modalCert');
         closeModal('modalSSL');
+        closeModal('modalAndroid');
       }
     });
   }
@@ -1367,6 +1652,7 @@
     }
 
     connectSSE();
+    refreshAndroidDevices(true);
   }
 
   init();
